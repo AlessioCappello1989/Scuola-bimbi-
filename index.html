@@ -63,6 +63,11 @@ label.c{display:flex;gap:8px;align-items:center;margin-bottom:8px}label.c input{
 .bd.w{background:var(--warn-bg);color:var(--warn);border-color:transparent}
 .pf{border-top:1px solid var(--bd);padding-top:10px;margin-top:4px}
 .nd{background:var(--bg);border-radius:10px;padding:8px 10px;margin-top:8px}
+#ab{position:fixed;left:0;right:0;bottom:0;z-index:20;background:var(--card);border-top:1px solid var(--bd);padding:10px max(16px,env(safe-area-inset-right,0px)) calc(10px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));display:flex;gap:8px;justify-content:center}
+#ab button{flex:1;padding:10px 6px}
+body.selmode{padding-bottom:88px}
+.ev input.sc{width:22px;height:22px;margin:2px 0 0;flex:none;accent-color:var(--ac)}
+.sbar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px}
 </style>
 </head><body>
 <h1>📅 Agenda Famiglia</h1>
@@ -77,6 +82,15 @@ label.c{display:flex;gap:8px;align-items:center;margin-bottom:8px}label.c input{
 <div id="pn" class="card" hidden></div>
 <div class="chips" id="pc" role="group" aria-label="Filtra per persona" hidden></div>
 <div class="chips" id="cc" role="group" aria-label="Filtra per tipo"></div>
+<div class="sbar"><button type="button" id="sm" aria-pressed="false">☑ Seleziona</button><button type="button" id="sall" hidden>Tutti i visibili</button><button type="button" id="snone" hidden>Nessuno</button><span id="sinfo" class="m"></span></div>
+<div id="bp" class="card pr" hidden>
+<h2 style="margin-top:0">Modifica gli eventi selezionati</h2>
+<div id="bpw"><label class="l" style="margin-bottom:6px">Per chi<select id="bwm"><option value="none">Non cambiare</option><option value="set">Sostituisci con…</option><option value="add">Aggiungi…</option><option value="del">Togli…</option></select></label>
+<div class="chips wrap" id="bw" hidden></div></div>
+<div class="row"><label class="l" id="brw">Chi se ne occupa<select id="brs"></select></label><label class="l">Tipo<select id="bca"></select></label></div>
+<label class="l" id="bpvw" style="margin-bottom:8px">Visibilità<select id="bpv"><option value="keep">Non cambiare</option><option value="yes">🔒 Riservato</option><option value="no">Visibile a tutti</option></select></label>
+<div class="row"><button type="button" class="p" id="bap">Applica</button><button type="button" id="bcl">Chiudi</button></div><div id="bmsg" class="m"></div>
+</div>
 
 <div class="card fold">
 <button type="button" class="tg" id="nb" aria-expanded="false">＋ Nuovo evento</button>
@@ -95,6 +109,7 @@ label.c{display:flex;gap:8px;align-items:center;margin-bottom:8px}label.c input{
 </div></div>
 
 <div id="list"><p class="m">Caricamento…</p></div>
+<div id="ab" hidden><button type="button" id="aedit" class="p">✏️ Modifica</button><button type="button" id="adone">✓ Fatto</button><button type="button" id="adel" aria-label="Elimina selezionati">🗑 Elimina</button></div>
 
 <div class="card" style="margin-top:18px">
 <div class="m" style="margin-bottom:8px"><b>Versione per questo dispositivo.</b> Gli eventi restano salvati in questo browser e non sono condivisi con gli altri telefoni. Per spostarli, usa il backup.</div>
@@ -141,6 +156,7 @@ label.c{display:flex;gap:8px;align-items:center;margin-bottom:8px}label.c input{
 const $=id=>document.getElementById(id);
 let col=null,pcol=null,events=[],people=[],editId=null,smp=null,props=null,undated=[],srcName='',icsOn=true,ctl=null;
 let peopleReady=false,setupSkip=false,viewer='',fPerson='all',fCat='all',formWho=[],impWho=[];
+let selMode=false,visIds=[],bulkWho=[];const selIds=new Set();
 const CATL=[['Scuola','🏫'],['Gita','🚌'],['Lavoro','💼'],['Salute','🩺'],['Sport','⚽'],['Famiglia','🏠'],['Altro','📌']];
 const labelOf=n=>((CATL.find(c=>c[0]===n)||CATL[6]).join(' ').split(' ').reverse().join(' '));
 const CATS=Object.fromEntries(CATL.map(([n,i])=>[n,i+' '+n]));
@@ -256,7 +272,7 @@ function render(){
    if(!e.resp&&adults().length&&ids.some(isKid)&&['Sport','Salute','Gita'].includes(cn))warns+=`<div class="warn">Nessuno accompagna${viewer?` <button type="button" data-take="${e.id}">Ci penso io</button>`:''}</div>`;
   }
   const left=e.time?`<b>${esc(e.time)}</b>`:`<b>🗓</b>tutto il giorno`;
-  return `<div class="card ev ${isPast(e)?'done':''}"><div class="hr">${left}</div>
+  return `<div class="card ev ${isPast(e)?'done':''}">${selMode?`<input type="checkbox" class="sc" data-s="${e.id}" ${selIds.has(e.id)?'checked':''} aria-label="Seleziona">`:''}<div class="hr">${left}</div>
   <div class="body"><div class="t">${hide?'Impegnato':esc(e.title)}</div>
   <div class="m"><span class="tag ${cn==='Lavoro'?'lav':''}">${esc(ic)} ${esc(cn)}</span>${lock} ${lab&&!e.done?'<span class="soon">'+lab+'</span>':''}</div>
   ${rng}${rl?'<div class="m">'+rl+'</div>':''}${hide||!e.notes?'':'<div class="m">'+esc(e.notes)+'</div>'}
@@ -275,6 +291,7 @@ function render(){
  }else out+=(events.length&&(fPerson!=='all'||fCat!=='all'))?'<p class="m">Nessun evento con questi filtri.</p>':'<p class="m">Nessun evento in programma.</p>';
  if(past.length)out+='<h2>Passati / fatti</h2>'+past.map(e=>card(e,[])).join('');
  $('list').innerHTML=out;
+ visIds=[...shown,...past].map(e=>e.id);renderSel();
 }
 function renderAll(){renderBars();renderSetup();render()}
 
@@ -313,6 +330,69 @@ $('sv').onclick=async()=>{if(!col)return;const title=$('ti').value.trim(),date=$
  if(people.length){o.who=formWho.length?formWho:(viewer?[viewer]:[]);o.resp=$('rs').value||'';o.priv=catName(cat)==='Lavoro'&&$('pv').checked}
  try{if(editId){delete o.done;await col.doc(editId).update(o)}else await col.add(o);
  resetForm();openForm(false)}catch(e){$('ed').textContent='Non hai il permesso di modificare.'}};
+
+
+/* ---------- Selezione multipla e modifica in blocco ---------- */
+function renderSel(){
+ [...selIds].forEach(id=>{if(!events.some(e=>e.id===id))selIds.delete(id)});
+ const n=selIds.size;
+ $('sm').setAttribute('aria-pressed',String(selMode));$('sm').textContent=selMode?'✓ Fine selezione':'☑ Seleziona';
+ $('sall').hidden=!selMode;$('snone').hidden=!selMode;
+ $('sinfo').textContent=selMode?(n+' selezionati su '+visIds.length):'';
+ $('ab').hidden=!selMode;document.body.classList.toggle('selmode',selMode);
+ ['aedit','adone','adel'].forEach(i=>$(i).disabled=!n);
+ $('bap').textContent='Applica a '+n+(n===1?' evento':' eventi');
+}
+function renderBulk(){
+ const rc=$('brs').value||'keep',cc=$('bca').value||'keep';
+ $('brs').innerHTML='<option value="keep">Non cambiare</option><option value="">Da decidere</option>'+adults().map(p=>`<option value="${p.id}">${esc(p.name)}</option>`).join('');
+ $('bca').innerHTML='<option value="keep">Non cambiare</option>'+CATL.map(([c,i])=>`<option value="${i} ${c}">${i} ${c}</option>`).join('');
+ try{$('brs').value=rc;$('bca').value=cc}catch(e){}
+ const has=people.length>0;
+ $('bpw').hidden=!has;$('brw').hidden=!adults().length;$('bpvw').hidden=!has;
+ $('bw').hidden=$('bwm').value==='none';
+ $('bw').innerHTML=people.map(p=>`<button type="button" class="chip" data-bw="${p.id}" aria-pressed="${bulkWho.includes(p.id)}"><span class="dot" style="background:${p.color}"></span>${esc(p.name)}</button>`).join('');
+}
+$('sm').onclick=()=>{selMode=!selMode;if(!selMode){selIds.clear();$('bp').hidden=true}render()};
+$('sall').onclick=()=>{visIds.forEach(id=>selIds.add(id));render()};
+$('snone').onclick=()=>{selIds.clear();render()};
+$('list').onchange=e=>{const t=e.target;if(t.classList&&t.classList.contains('sc')){if(t.checked)selIds.add(t.dataset.s);else selIds.delete(t.dataset.s);renderSel()}};
+$('aedit').onclick=()=>{bulkWho=[];$('bwm').value='none';$('bmsg').textContent='';renderBulk();$('bp').hidden=false;$('bp').scrollIntoView({behavior:'smooth',block:'start'})};
+$('bcl').onclick=()=>{$('bp').hidden=true};
+$('bwm').onchange=renderBulk;
+$('bw').onclick=e=>{const b=e.target.closest('[data-bw]');if(!b)return;const i=b.dataset.bw;bulkWho=bulkWho.includes(i)?bulkWho.filter(x=>x!==i):[...bulkWho,i];renderBulk()};
+$('bap').onclick=async()=>{
+ if(!col)return;
+ const ids=[...selIds].filter(id=>events.some(e=>e.id===id));
+ const mode=$('bwm').value,rs=$('brs').value,ca=$('bca').value,pv=$('bpv').value;
+ if(mode!=='none'&&!bulkWho.length){$('bmsg').textContent='Scegli almeno una persona.';return}
+ if(mode==='none'&&rs==='keep'&&ca==='keep'&&pv==='keep'){$('bmsg').textContent='Scegli cosa cambiare.';return}
+ $('bap').disabled=true;let ok=0;
+ try{
+  for(const id of ids){
+   const ev=events.find(x=>x.id===id),upd={};
+   if(mode!=='none'){const cur=whoOf(ev).filter(i=>P(i));
+    upd.who=mode==='set'?bulkWho.slice():mode==='add'?[...new Set([...cur,...bulkWho])]:cur.filter(i=>!bulkWho.includes(i))}
+   if(rs!=='keep')upd.resp=rs;
+   if(ca!=='keep')upd.cat=ca;
+   if(pv!=='keep')upd.priv=pv==='yes';
+   await col.doc(id).update(upd);ok++;
+  }
+  $('bp').hidden=true;selIds.clear();setSt('✓ Aggiornati '+ok+' '+(ok===1?'evento':'eventi')+'.');render();
+ }catch(err){console.error(err);$('bmsg').textContent=(ok?'Aggiornati '+ok+' su '+ids.length+'. ':'')+'Non hai il permesso di modificare.'}
+ finally{$('bap').disabled=false}
+};
+$('adone').onclick=async()=>{
+ if(!col)return;const sel=events.filter(e=>selIds.has(e.id));if(!sel.length)return;
+ const allDone=sel.every(e=>e.done);
+ try{for(const e of sel)await col.doc(e.id).update({done:!allDone});selIds.clear();setSt('✓ '+sel.length+(sel.length===1?' evento ':' eventi ')+(allDone?'riaperti.':'segnati come fatti.'));render()}catch(err){console.error(err)}
+};
+$('adel').onclick=async()=>{
+ if(!col)return;const b=$('adel'),ids=[...selIds];if(!ids.length)return;
+ if(!b.dataset.c){b.dataset.c='1';b.textContent='Confermi? ('+ids.length+')';setTimeout(()=>{b.dataset.c='';b.textContent='🗑 Elimina'},3500);return}
+ b.dataset.c='';b.textContent='🗑 Elimina';
+ try{for(const id of ids)await col.doc(id).delete();selIds.clear();setSt('✓ Eliminati '+ids.length+(ids.length===1?' evento.':' eventi.'));render()}catch(err){console.error(err)}
+};
 
 /* ---------- Gestione persone ---------- */
 $('setup').onclick=async e=>{const b=e.target.closest('button');if(!b||!pcol)return;const a=b.dataset.s;
@@ -563,7 +643,7 @@ $('fi').onchange=()=>{const f=$('fi').files[0];$('fi').value='';if(f)analyze(f)}
  col=db.collection('events');pcol=db.collection('people');$('imp').disabled=!smp;if(!smp)$('imp').textContent='📄 Lettura documenti non disponibile';
  pcol.onSnapshot(s=>{people=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.n||0)-(b.n||0));peopleReady=true;fixViewer();
   if(fPerson!=='all'&&!P(fPerson))fPerson='all';formWho=formWho.filter(i=>P(i));
-  if(!$('pn').hidden)renderPeople();if(props)renderPr();renderAll()},()=>{peopleReady=true;renderAll()});
+  if(!$('pn').hidden)renderPeople();if(!$('bp').hidden)renderBulk();if(props)renderPr();renderAll()},()=>{peopleReady=true;renderAll()});
  col.onSnapshot(s=>{events=s.docs.map(d=>({id:d.id,...d.data()}));if(props){props.forEach(flag);renderPr()}render()},()=>{$('list').innerHTML='<p class="m">Errore di caricamento.</p>'})}catch(e){$('list').innerHTML='<p class="m">Agenda non disponibile.</p>'}
  renderBars();
 })();
