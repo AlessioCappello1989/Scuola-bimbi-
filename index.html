@@ -69,6 +69,7 @@ label.c{display:flex;gap:8px;align-items:center;margin-bottom:8px}label.c input{
 <button class="imp" id="imp" type="button" disabled>📄 Carica il calendario della scuola (PDF)</button>
 <input id="fi" type="file" accept="application/pdf" hidden>
 <div id="st" class="m" role="status" aria-live="polite"></div>
+<div id="bkb" class="warn bad" hidden style="margin:0 0 10px"><span></span><div class="act" style="margin:0"><button type="button" id="bkx">Esporta ora</button><button type="button" id="bks">Più tardi</button></div></div>
 <div id="pr" class="card pr" hidden></div>
 
 <div id="pbar" class="bar" hidden><span class="lab">Stai guardando come</span><select id="vw" aria-label="Chi guarda"></select><button type="button" id="pb" style="margin-left:auto">👥 Persone</button></div>
@@ -99,6 +100,7 @@ label.c{display:flex;gap:8px;align-items:center;margin-bottom:8px}label.c input{
 <div class="m" style="margin-bottom:8px"><b>Versione per questo dispositivo.</b> Gli eventi restano salvati in questo browser e non sono condivisi con gli altri telefoni. Per spostarli, usa il backup.</div>
 <div class="act"><button type="button" id="bx">⬇ Esporta backup</button><button type="button" id="bi">⬆ Importa backup</button></div>
 <input id="bf" type="file" accept="application/json,.json" hidden><div id="bm" class="m" style="margin-top:6px"></div>
+<div id="bl" class="m" style="margin-top:6px"></div><div id="bs" class="m" style="margin-top:2px"></div>
 </div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 <script>
@@ -230,7 +232,7 @@ function clash(e,pool){
 const mins=t=>{const[a,b]=t.split(':').map(Number);return a*60+b};
 const dayLabel=d=>{const n=diff(d);return (n===0?'Oggi · ':n===1?'Domani · ':'')+new Date(d+'T00:00').toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'})};
 function render(){
- const t=tod();
+ if(typeof renderBk==='function')renderBk();const t=tod();
  const all=events.map(e=>({...e,d:eff(e)}));
  const isPast=e=>e.done||((e.end&&!e.rec)?e.end:e.d)<t;
  const match=e=>(fPerson==='all'||parts(e).has(fPerson))&&(fCat==='all'||catName(e.cat)===fCat);
@@ -525,10 +527,31 @@ $('pr').onchange=e=>{const t=e.target;if(!props)return;
  if(t.classList.contains('pc')){const p=props.find(x=>x.k===t.dataset.k);if(p){p.sel=t.checked;renderPr()}}};
 $('pr').oninput=e=>{const t=e.target,f=t.dataset&&t.dataset.f;if(!f||!props)return;const p=props.find(x=>x.k===t.dataset.k);if(p)p[f]=t.value};
 $('imp').onclick=()=>$('fi').click();
-$('bx').onclick=()=>window.__backup.export();
+const LB='agenda.lastBackup';
+function lastBackup(){try{const v=localStorage.getItem(LB);return v?new Date(v):null}catch(e){return null}}
+function markBackup(){try{localStorage.setItem(LB,new Date().toISOString());localStorage.removeItem('agenda.bkSnooze')}catch(e){}renderBk()}
+function renderBk(){
+ const lb=lastBackup(),now=Date.now();
+ const days=lb?Math.floor((now-lb.getTime())/864e5):null;
+ $('bl').textContent=lb?'Ultimo backup: '+lb.toLocaleDateString('it-IT',{day:'numeric',month:'long',year:'numeric'}):'Non hai ancora fatto nessun backup.';
+ let snooze=0;try{snooze=+localStorage.getItem('agenda.bkSnooze')||0}catch(e){}
+ const need=(events.length>0||people.length>0)&&(lb===null||days>=7)&&now>snooze;
+ const b=$('bkb');b.hidden=!need;
+ if(need)b.querySelector('span').textContent=lb===null?'⚠ Non hai ancora fatto un backup degli eventi.':'⚠ Ultimo backup di '+days+' giorni fa.';
+}
+async function askPersist(){
+ let r=null;
+ try{if(navigator.storage&&navigator.storage.persist){r=await navigator.storage.persisted();if(!r)r=await navigator.storage.persist()}}catch(e){r=null}
+ $('bs').textContent=r===true?'Conservazione protetta dal browser: attiva. Non evita la cancellazione manuale dei dati.':r===false?'Il browser non garantisce la conservazione dei dati: tieni aggiornato il backup.':'Questo browser non offre la conservazione protetta: tieni aggiornato il backup.';
+}
+$('bx').onclick=()=>{window.__backup.export();markBackup()};
+$('bkx').onclick=()=>{window.__backup.export();markBackup()};
+$('bks').onclick=()=>{try{localStorage.setItem('agenda.bkSnooze',String(Date.now()+864e5))}catch(e){}renderBk()};
 $('bi').onclick=()=>$('bf').click();
 $('bf').onchange=async()=>{const f=$('bf').files[0];$('bf').value='';if(!f)return;
- try{window.__backup.import(await f.text());$('bm').textContent='Backup importato.'}catch(e){$('bm').textContent='File non valido.'}};
+ try{window.__backup.import(await f.text());$('bm').textContent='Backup importato.';markBackup()}catch(e){$('bm').textContent='File non valido.'}};
+askPersist();document.addEventListener('click',()=>askPersist(),{once:true});
+renderBk();
 
 $('fi').onchange=()=>{const f=$('fi').files[0];$('fi').value='';if(f)analyze(f)};
 
