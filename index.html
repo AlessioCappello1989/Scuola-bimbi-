@@ -75,10 +75,28 @@ body.selmode{padding-bottom:88px}
 <input id="fi" type="file" accept="application/pdf" hidden>
 <div id="st" class="m" role="status" aria-live="polite"></div>
 <div id="bkb" class="warn bad" hidden style="margin:0 0 10px"><span></span><div class="act" style="margin:0"><button type="button" id="bkx">Esporta ora</button><button type="button" id="bks">Più tardi</button></div></div>
+<div id="cpb" class="warn" hidden style="margin:0 0 10px"><span></span><button type="button" id="cpx">Ho capito</button></div>
 <div id="pr" class="card pr" hidden></div>
 
-<div id="pbar" class="bar" hidden><span class="lab">Stai guardando come</span><select id="vw" aria-label="Chi guarda"></select><button type="button" id="pb" style="margin-left:auto">👥 Persone</button></div>
+<div id="pbar" class="bar" hidden><span class="lab">Stai guardando come</span><select id="vw" aria-label="Chi guarda"></select><span style="margin-left:auto;display:flex;gap:8px"><button type="button" id="sb">📤 Invia</button><button type="button" id="pb">👥 Persone</button></span></div>
 <div id="setup" class="card" hidden></div>
+<div id="shp" class="card" hidden>
+<h2 style="margin-top:0">Invia gli eventi a un familiare</h2>
+<div class="m" style="margin-bottom:10px">Crei un link con gli eventi di oggi. Chi lo apre li trova e li aggiunge alla propria agenda.</div>
+<label class="c"><input type="checkbox" id="sh-f" checked><span id="sh-ft"></span></label>
+<label class="c"><input type="checkbox" id="sh-o"><span id="sh-ot"></span></label>
+<label class="c" id="sh-pw"><input type="checkbox" id="sh-p" checked><span id="sh-pt"></span></label>
+<label class="c" id="sh-vw" hidden><input type="checkbox" id="sh-v"><span id="sh-vt"></span></label>
+<button type="button" class="p" id="sh-go">Crea il link</button>
+<div id="sh-out" hidden style="margin-top:10px">
+<input id="sh-url" readonly aria-label="Link con gli eventi" style="margin-bottom:8px">
+<div class="row"><button type="button" id="sh-copy">Copia link</button><button type="button" id="sh-share" hidden>Condividi…</button></div>
+<div id="sh-info" class="m" role="status"></div>
+</div>
+<div class="warn" style="margin-top:10px">È una copia. Dopo l'invio le due agende sono separate: le novità si mandano con un nuovo link.</div>
+<div class="row" style="margin:10px 0 0"><button type="button" id="sh-close">Chiudi</button></div>
+</div>
+<div id="imc" class="card pr" hidden></div>
 <div id="pn" class="card" hidden></div>
 <div class="chips" id="pc" role="group" aria-label="Filtra per persona" hidden></div>
 <div class="chips" id="cc" role="group" aria-label="Filtra per tipo"></div>
@@ -635,6 +653,152 @@ renderBk();
 
 $('fi').onchange=()=>{const f=$('fi').files[0];$('fi').value='';if(f)analyze(f)};
 
+/* ---------- Invio di una copia degli eventi tramite link ---------- */
+let evReady=false,incoming=null,incomingErr='',incRows=[],incAddPeople=true,incRendered=false;
+const b64u={
+ enc(u8){let s='';for(const b of u8)s+=String.fromCharCode(b);return btoa(s).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')},
+ dec(s){s=s.replace(/-/g,'+').replace(/_/g,'/');while(s.length%4)s+='=';return Uint8Array.from(atob(s),c=>c.charCodeAt(0))}
+};
+async function packData(o){
+ const u8=new TextEncoder().encode(JSON.stringify(o));
+ if(typeof CompressionStream!=='undefined'){
+  const buf=new Uint8Array(await new Response(new Blob([u8]).stream().pipeThrough(new CompressionStream('deflate-raw'))).arrayBuffer());
+  return 'z'+b64u.enc(buf);
+ }
+ return 'j'+b64u.enc(u8);
+}
+async function unpackData(s){
+ const u8=b64u.dec(s.slice(1));
+ if(s[0]==='z'){
+  if(typeof DecompressionStream==='undefined')throw new Error('old');
+  return JSON.parse(await new Response(new Blob([u8]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text());
+ }
+ if(s[0]==='j')return JSON.parse(new TextDecoder().decode(u8));
+ throw new Error('fmt');
+}
+function shareSets(){
+ const t=tod();
+ const isFut=e=>e.rec?(!e.until||e.until>=t):((e.end&&e.end>e.date?e.end:e.date)>=t);
+ return{fut:events.filter(e=>!e.done&&isFut(e)),past:events.filter(e=>e.done||!isFut(e))};
+}
+function renderShare(){
+ const{fut,past}=shareSets(),pv=events.filter(e=>e.priv).length;
+ $('sh-ft').textContent='Eventi da oggi in poi ('+fut.length+')';
+ $('sh-ot').textContent='Eventi passati o già fatti ('+past.length+')';
+ $('sh-pw').hidden=!people.length;$('sh-pt').textContent='Persone: '+people.map(p=>p.name).join(', ');
+ $('sh-vw').hidden=!pv;$('sh-vt').textContent='Includi anche gli eventi riservati ('+pv+')';
+}
+$('sb').onclick=()=>{const h=$('shp').hidden;$('shp').hidden=!h;if(h){$('sh-out').hidden=true;renderShare();$('shp').scrollIntoView({behavior:'smooth',block:'start'})}};
+$('sh-close').onclick=()=>{$('shp').hidden=true};
+$('sh-go').onclick=async()=>{
+ const{fut,past}=shareSets();
+ const list=[...($('sh-f').checked?fut:[]),...($('sh-o').checked?past:[])].filter(e=>$('sh-v').checked||!e.priv);
+ $('sh-out').hidden=false;$('sh-share').hidden=true;
+ if(!list.length){$('sh-url').value='';$('sh-info').textContent='Con queste scelte non c\'è nessun evento da includere.';return}
+ const used=new Set();list.forEach(e=>{whoOf(e).forEach(i=>used.add(i));if(e.resp)used.add(e.resp)});
+ const pl=people.filter(p=>($('sh-p').checked)||used.has(p.id));
+ const payload={v:1,at:new Date().toISOString(),from:(P(viewer)||{}).name||'',
+  people:pl.map(p=>({i:p.id,n:p.name,r:p.role,c:p.color})),
+  events:list.map(e=>{const o={t:e.title,d:e.date,c:e.cat};
+   if(e.end)o.e=e.end;if(e.time)o.h=e.time;if(e.notes)o.n=e.notes;
+   if(e.rec){o.r=1;if(e.until)o.u=e.until}
+   if(Array.isArray(e.who))o.w=e.who;if(e.resp)o.s=e.resp;if(e.priv)o.p=1;if(e.done)o.x=1;return o})};
+ try{
+  const url=location.href.split('#')[0]+'#copia='+await packData(payload);
+  $('sh-url').value=url;
+  $('sh-info').textContent=list.length+(list.length===1?' evento':' eventi')+' nel link.'+(url.length>6000?' Il link è molto lungo e alcune app potrebbero non aprirlo: escludi gli eventi passati.':'');
+  $('sh-share').hidden=!navigator.share;
+ }catch(err){console.error(err);$('sh-info').textContent='Non sono riuscito a creare il link.'}
+};
+$('sh-copy').onclick=async()=>{
+ const u=$('sh-url').value;if(!u)return;
+ try{await navigator.clipboard.writeText(u);$('sh-info').textContent='Link copiato. Incollalo in un messaggio.'}
+ catch(e){$('sh-url').focus();$('sh-url').select();$('sh-info').textContent='Seleziona il link e copialo a mano.'}
+};
+$('sh-share').onclick=async()=>{const u=$('sh-url').value;if(!u)return;try{await navigator.share({title:'Agenda Famiglia',text:'Ecco gli eventi della famiglia',url:u})}catch(e){}};
+
+/* ---------- Ricezione: apertura del link ---------- */
+const CAT_ALL=CATL.map(([c,i])=>i+' '+c);
+const str=(v,n)=>typeof v==='string'?v.slice(0,n):'';
+function sanitizeIncoming(d){
+ const pm=(Array.isArray(d.people)?d.people:[]).slice(0,30).map(p=>({i:str(p.i,64),n:str(p.n,60).trim(),r:p.r==='bimbo'?'bimbo':'adulto',c:/^#[0-9a-f]{6}$/i.test(p.c||'')?p.c:''})).filter(p=>p.i&&p.n);
+ const rows=(Array.isArray(d.events)?d.events:[]).slice(0,500).map((e,k)=>{
+  if(!e||typeof e.t!=='string'||!okDate(e.d))return null;
+  const end=okDate(e.e)&&e.e>e.d?e.e:'';
+  return {k,title:str(e.t,200).trim(),date:e.d,end,time:/^\d{2}:\d{2}$/.test(e.h||'')?e.h:'',cat:CAT_ALL.includes(e.c)?e.c:CATS.Altro,notes:str(e.n,1000),
+   rec:!!e.r,until:okDate(e.u)?e.u:'',who:Array.isArray(e.w)?e.w.filter(x=>typeof x==='string').slice(0,30):null,resp:str(e.s,64),priv:!!e.p,done:!!e.x};
+ }).filter(r=>r&&r.title);
+ return {at:str(d.at,40),from:str(d.from,60).trim(),people:pm,rows};
+}
+function flagInc(r){r.dup=events.some(x=>keyOf(x.title,x.date)===keyOf(r.title,r.date))}
+function missingPeople(){return incoming.people.filter(p=>!people.some(x=>norm(x.name)===norm(p.n)))}
+function renderIncoming(){
+ const box=$('imc');
+ if(incomingErr){box.hidden=false;box.innerHTML=`<h2 style="margin-top:0">Link non valido</h2><div class="m">${esc(incomingErr)}</div><div class="row" style="margin:10px 0 0"><button type="button" data-i="no">Chiudi</button></div>`;return}
+ const n=incRows.filter(r=>r.sel).length,miss=missingPeople();
+ const rows=incRows.map(r=>`<div class="pi ${r.sel?'':'off'}"><input type="checkbox" class="pc" data-ik="${r.k}" ${r.sel?'checked':''} aria-label="Seleziona ${esc(r.title)}"><div class="pb"><div class="t">${esc(r.title)}${r.dup?'<span class="bd">già in agenda</span>':''}${r.priv?'<span class="bd">riservato</span>':''}</div><div class="m"><span class="tag">${esc(r.cat)}</span>${r.time?'🕒 '+esc(r.time)+' · ':''}${esc(fd(r.date))}${r.end?' → '+esc(fd(r.end)):''}</div></div></div>`).join('');
+ const when=incoming.at?new Date(incoming.at).toLocaleDateString('it-IT',{day:'numeric',month:'long'}):'';
+ box.hidden=false;
+ box.innerHTML=`<h2 style="margin-top:0">${esc(incoming.from?incoming.from+' ti ha mandato ':'Hai ricevuto ')+incRows.length+(incRows.length===1?' evento':' eventi')}</h2>
+ <div class="m" style="margin-bottom:8px">${when?'Copia del '+esc(when)+'. ':''}Controlla e aggiungili alla tua agenda. Quelli già presenti non vengono duplicati.</div>${rows}
+ <div class="pf">${miss.length?`<label class="c"><input type="checkbox" id="im-pp" ${incAddPeople?'checked':''}> Aggiungi anche le persone: ${esc(miss.map(p=>p.n).join(', '))}</label>`:''}
+ <div class="row"><button type="button" class="p" data-i="go" ${n?'':'disabled'}>Aggiungi ${n} ${n===1?'evento':'eventi'} alla mia agenda</button><button type="button" data-i="no">Non ora</button></div><div id="im-msg" class="m"></div></div>`;
+}
+function showIncoming(){
+ if(incRendered||!(incoming||incomingErr))return;
+ if(!(col&&pcol&&peopleReady&&evReady))return;
+ incRendered=true;
+ if(incoming){incRows=incoming.rows;incRows.forEach(r=>{flagInc(r);r.sel=!r.dup});if(!incRows.length){incomingErr='Il link non contiene eventi.';incoming=null}}
+ renderIncoming();
+ $('imc').scrollIntoView({behavior:'smooth',block:'start'});
+}
+function leaveIncoming(){try{history.replaceState(null,'',location.href.split('#')[0])}catch(e){}incoming=null;incomingErr='';incRows=[];$('imc').hidden=true;$('imc').innerHTML=''}
+$('imc').onchange=e=>{const t=e.target;
+ if(t.id==='im-pp'){incAddPeople=t.checked;return}
+ if(t.dataset&&t.dataset.ik!==undefined){const r=incRows.find(x=>String(x.k)===t.dataset.ik);if(r){r.sel=t.checked;renderIncoming()}}};
+$('imc').onclick=async e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.dataset.i==='no'){leaveIncoming();return}
+ if(b.dataset.i!=='go'||!col||!pcol)return;
+ const sel=incRows.filter(r=>r.sel);if(!sel.length)return;
+ b.disabled=true;
+ try{
+  const map={};let k=0;
+  for(const p of incoming.people){const ex=people.find(x=>norm(x.name)===norm(p.n)&&x.role===p.r)||people.find(x=>norm(x.name)===norm(p.n));if(ex)map[p.i]=ex.id}
+  if(incAddPeople){
+   for(const p of incoming.people){if(map[p.i])continue;
+    const r=await pcol.add({name:p.n,role:p.r,color:p.c||COLORS[(people.length+k)%COLORS.length],n:Date.now()+k});map[p.i]=r.id;k++}
+  }
+  let ok=0;
+  for(const r of sel){
+   const o={title:r.title,date:r.date,end:r.end,rec:r.rec,until:r.until,time:r.time,cat:r.cat,notes:r.notes,done:r.done};
+   if(r.who){const w=r.who.map(i=>map[i]).filter(Boolean);if(w.length)o.who=w}
+   if(r.resp&&map[r.resp])o.resp=map[r.resp];
+   if(r.priv)o.priv=true;
+   await col.add(o);ok++;
+  }
+  try{localStorage.setItem('agenda.copiedAt',incoming.at||new Date().toISOString());localStorage.removeItem('agenda.copiedDismiss')}catch(err){}
+  leaveIncoming();renderCopyNote();setSt('✓ Aggiunti '+ok+(ok===1?' evento':' eventi')+' alla tua agenda.');
+ }catch(err){console.error(err);b.disabled=false;$('im-msg').textContent='Non sono riuscito ad aggiungere gli eventi. Riprova.'}
+};
+function renderCopyNote(){
+ let at='',dis='';try{at=localStorage.getItem('agenda.copiedAt')||'';dis=localStorage.getItem('agenda.copiedDismiss')||''}catch(e){}
+ const b=$('cpb');
+ if(!at||dis){b.hidden=true;return}
+ const d=new Date(at);
+ b.hidden=false;b.querySelector('span').textContent='Copia del '+(isNaN(d)?'':d.toLocaleDateString('it-IT',{day:'numeric',month:'long'}))+'. Le tue modifiche e quelle di chi te l\'ha mandata non si vedono a vicenda. Per riallinearvi serve un nuovo link.';
+}
+$('cpx').onclick=()=>{try{localStorage.setItem('agenda.copiedDismiss','1')}catch(e){}renderCopyNote()};
+(async()=>{
+ const m=location.hash.match(/^#copia=([A-Za-z0-9_-]{2,})$/);
+ if(m){
+  try{const d=await unpackData(m[1]);if(!d||d.v!==1)throw new Error('v');incoming=sanitizeIncoming(d)}
+  catch(e){incomingErr=e&&e.message==='old'?'Questo browser è troppo vecchio per aprire il link. Aggiornalo oppure usa un altro browser.':'Il link non è valido o è incompleto. Chiedi di mandartelo di nuovo.'}
+  showIncoming();
+ }
+ renderCopyNote();
+})();
+
 /* ---------- Avvio ---------- */
 (async()=>{
  loadViewer();
@@ -643,8 +807,8 @@ $('fi').onchange=()=>{const f=$('fi').files[0];$('fi').value='';if(f)analyze(f)}
  col=db.collection('events');pcol=db.collection('people');$('imp').disabled=!smp;if(!smp)$('imp').textContent='📄 Lettura documenti non disponibile';
  pcol.onSnapshot(s=>{people=s.docs.map(d=>({id:d.id,...d.data()})).sort((a,b)=>(a.n||0)-(b.n||0));peopleReady=true;fixViewer();
   if(fPerson!=='all'&&!P(fPerson))fPerson='all';formWho=formWho.filter(i=>P(i));
-  if(!$('pn').hidden)renderPeople();if(!$('bp').hidden)renderBulk();if(props)renderPr();renderAll()},()=>{peopleReady=true;renderAll()});
- col.onSnapshot(s=>{events=s.docs.map(d=>({id:d.id,...d.data()}));if(props){props.forEach(flag);renderPr()}render()},()=>{$('list').innerHTML='<p class="m">Errore di caricamento.</p>'})}catch(e){$('list').innerHTML='<p class="m">Agenda non disponibile.</p>'}
+  if(!$('pn').hidden)renderPeople();if(!$('bp').hidden)renderBulk();if(props)renderPr();renderAll();showIncoming()},()=>{peopleReady=true;renderAll();showIncoming()});
+ col.onSnapshot(s=>{events=s.docs.map(d=>({id:d.id,...d.data()}));if(props){props.forEach(flag);renderPr()}evReady=true;render();showIncoming()},()=>{$('list').innerHTML='<p class="m">Errore di caricamento.</p>'})}catch(e){$('list').innerHTML='<p class="m">Agenda non disponibile.</p>'}
  renderBars();
 })();
 </script>
