@@ -119,7 +119,8 @@ body.selmode{padding-bottom:88px}
 <div id="fww"><div class="m" style="margin-bottom:4px">Per chi</div><div class="chips wrap" id="fw"></div></div>
 <div id="er" class="row"><label class="l">Fino al (solo se dura più giorni)<input id="en" type="date"></label></div>
 <label class="c" id="pvw" hidden><input type="checkbox" id="pv" checked> 🔒 Riservato: gli altri vedono solo «Impegnato»</label>
-<label class="c"><input type="checkbox" id="rc"> 🔁 Si ripete ogni settimana (stesso giorno)</label>
+<label class="c"><input type="checkbox" id="rc"> 🔁 Si ripete</label>
+<div id="rfw" hidden><label class="l" style="margin-bottom:8px">Quanto spesso<select id="rf"><option value="w">Ogni settimana (stesso giorno)</option><option value="d">Ogni giorno</option><option value="wd">Nei giorni feriali (lun–ven)</option></select></label></div>
 <div id="ur" hidden><label class="l" style="margin-bottom:8px">Fino al (lascia vuoto = senza fine)<input id="un" type="date"></label></div>
 <textarea id="no" rows="2" placeholder="Note (luogo, cosa portare, costo...)" style="margin-bottom:8px"></textarea>
 <button class="p" id="sv">Aggiungi</button>
@@ -187,7 +188,11 @@ const addDays=(s,n)=>{const d=new Date(s+'T00:00');d.setDate(d.getDate()+n);retu
 const wdOf=s=>new Date(s+'T00:00').getDay();
 const fd=s=>new Date(s+'T00:00').toLocaleDateString('it-IT',{weekday:'short',day:'numeric',month:'short'});
 const esc=s=>String(s||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-function eff(e){if(!e.rec)return e.date;const t=tod(),w=wdOf(e.date);let d=e.date>t?e.date:t;while(wdOf(d)!==w)d=addDays(d,1);if(e.until&&d>e.until){d=e.until;while(wdOf(d)!==w)d=addDays(d,-1)}return d}
+const FREQ=e=>e.freq==='d'||e.freq==='wd'?e.freq:'w';
+function eff(e){if(!e.rec)return e.date;const t=tod(),f=FREQ(e);let d=e.date>t?e.date:t;
+ const ok=x=>f==='d'?true:f==='wd'?(wdOf(x)>0&&wdOf(x)<6):wdOf(x)===wdOf(e.date);
+ while(!ok(d))d=addDays(d,1);
+ if(e.until&&d>e.until){d=e.until;while(!ok(d)&&d>e.date)d=addDays(d,-1)}return d}
 function diff(d){return Math.round((new Date(d+'T00:00')-new Date(tod()+'T00:00'))/864e5)}
 const multi=e=>!e.rec&&e.end&&e.end>e.date;
 
@@ -212,7 +217,7 @@ function vevent(ev){
  const ed=eff(ev),allDay=!ev.time||multi(ev);
  if(allDay){L.push('DTSTART;VALUE=DATE:'+d8(ed),'DTEND;VALUE=DATE:'+d8(addDays(multi(ev)?ev.end:ed,1)))}
  else{L.push('DTSTART:'+d8(ed)+'T'+ev.time.replace(':','')+'00','DURATION:PT1H')}
- if(ev.rec)L.push('RRULE:FREQ=WEEKLY'+(ev.until?';UNTIL='+d8(ev.until)+'T235959':''));
+ if(ev.rec)L.push('RRULE:'+(FREQ(ev)==='d'?'FREQ=DAILY':FREQ(ev)==='wd'?'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR':'FREQ=WEEKLY')+(ev.until?';UNTIL='+d8(ev.until)+'T235959':''));
  L.push('SUMMARY:'+icsEsc(ev.title),'DESCRIPTION:'+icsEsc(ev.notes));
  const al=(tr)=>L.push('BEGIN:VALARM','TRIGGER:'+tr,'ACTION:DISPLAY','DESCRIPTION:'+icsEsc(ev.title),'END:VALARM');
  if(allDay)al('-PT15H');else{al('-P1D');al('-PT1H')}
@@ -277,7 +282,7 @@ function render(){
   const n=diff(e.d),ongoing=multi(e)&&e.d<t&&e.end>=t;
   const lab=ongoing?'In corso':n===0?'Oggi':n===1?'Domani':n>1&&n<=7?'Tra '+n+' giorni':'';
   const dt=new Date(e.d+'T00:00');
-  const rl=e.rec?'🔁 ogni '+dt.toLocaleDateString('it-IT',{weekday:'long'})+(e.until?' fino al '+new Date(e.until+'T00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'}):' (senza fine)'):'';
+  const rl=e.rec?'🔁 '+(FREQ(e)==='d'?'ogni giorno':FREQ(e)==='wd'?'nei giorni feriali':'ogni '+dt.toLocaleDateString('it-IT',{weekday:'long'}))+(e.until?' fino al '+new Date(e.until+'T00:00').toLocaleDateString('it-IT',{day:'numeric',month:'short',year:'numeric'}):' (senza fine)'):'';
   const rng=multi(e)?'<div class="m">📆 fino a '+esc(fd(e.end))+'</div>':'';
   const cn=catName(e.cat),ic=(e.cat||'').split(' ')[0];
   const lock=e.priv?`<span class="tag">🔒 ${hide?'Riservato':'Riservato'}</span>`:'';
@@ -319,11 +324,11 @@ $('cc').onclick=e=>{const b=e.target.closest('[data-c]');if(b){fCat=b.dataset.c;
 $('pb').onclick=()=>{const h=$('pn').hidden;$('pn').hidden=!h;if(h)renderPeople()};
 function openForm(open){$('nf').hidden=!open;$('nb').setAttribute('aria-expanded',String(open));if(!editId)$('nb').textContent=(open?'− ':'＋ ')+'Nuovo evento'}
 $('nb').onclick=()=>openForm($('nf').hidden);
-$('rc').onchange=()=>{const r=$('rc').checked;$('ur').hidden=!r;$('er').hidden=r};
+$('rc').onchange=()=>{const r=$('rc').checked;$('ur').hidden=!r;$('rfw').hidden=!r;$('er').hidden=r};
 $('rc').onchange();
 $('ca').onchange=()=>renderBars();
 $('fw').onclick=e=>{const b=e.target.closest('[data-w]');if(!b)return;const i=b.dataset.w;formWho=formWho.includes(i)?formWho.filter(x=>x!==i):[...formWho,i];renderBars()};
-function resetForm(){['ti','da','or','no','un','en'].forEach(i=>$(i).value='');$('rc').checked=false;$('rc').onchange();$('rs').value='';$('pv').checked=true;formWho=[];editId=null;$('sv').textContent='Aggiungi';$('nb').textContent='＋ Nuovo evento';$('ed').textContent='';renderBars()}
+function resetForm(){['ti','da','or','no','un','en'].forEach(i=>$(i).value='');$('rc').checked=false;$('rf').value='w';$('rc').onchange();$('rs').value='';$('pv').checked=true;formWho=[];editId=null;$('sv').textContent='Aggiungi';$('nb').textContent='＋ Nuovo evento';$('ed').textContent='';renderBars()}
 
 /* ---------- Azioni sugli eventi ---------- */
 $('list').onclick=async e=>{const b=e.target.closest('button');if(!b||!col)return;
@@ -333,7 +338,7 @@ $('list').onclick=async e=>{const b=e.target.closest('button');if(!b||!col)retur
  if(b.dataset.a==='done')await col.doc(ev.id).update({done:!ev.done});
  else if(b.dataset.a==='del'){if(b.dataset.c){await col.doc(ev.id).delete()}else{b.dataset.c='1';b.textContent='Conferma?';setTimeout(()=>{b.dataset.c='';b.textContent='🗑'},3000)}}
  else if(b.dataset.a==='edit'){editId=ev.id;openForm(true);$('nb').textContent='− Modifica evento';
-  $('ti').value=ev.title;$('da').value=ev.date;$('en').value=ev.end||'';$('rc').checked=!!ev.rec;$('un').value=ev.until||'';$('rc').onchange();$('or').value=ev.time||'';$('no').value=ev.notes||'';
+  $('ti').value=ev.title;$('da').value=ev.date;$('en').value=ev.end||'';$('rc').checked=!!ev.rec;$('rf').value=FREQ(ev);$('un').value=ev.until||'';$('rc').onchange();$('or').value=ev.time||'';$('no').value=ev.notes||'';
   formWho=whoOf(ev).filter(i=>P(i));renderBars();
   [...$('ca').options].forEach((o,i)=>{if(o.value===ev.cat)$('ca').selectedIndex=i});$('rs').value=ev.resp||'';$('pv').checked=!!ev.priv;renderBars();
   $('sv').textContent='Salva modifiche';scrollTo(0,0)}
@@ -344,7 +349,7 @@ $('sv').onclick=async()=>{if(!col)return;const title=$('ti').value.trim(),date=$
  if(until&&until<date){$('ed').textContent='La data finale deve essere dopo la data iniziale.';return}
  if(end&&end<date){$('ed').textContent='La data di fine deve essere dopo la data iniziale.';return}
  const cat=$('ca').value;
- const o={title,date,end,rec,until,time:$('or').value,cat,notes:$('no').value.trim(),done:false};
+ const o={title,date,end,rec,until,time:$('or').value,cat,notes:$('no').value.trim(),done:false,freq:rec?$('rf').value:'w'};
  if(people.length){o.who=formWho.length?formWho:(viewer?[viewer]:[]);o.resp=$('rs').value||'';o.priv=catName(cat)==='Lavoro'&&$('pv').checked}
  try{if(editId){delete o.done;await col.doc(editId).update(o)}else await col.add(o);
  resetForm();openForm(false)}catch(e){$('ed').textContent='Non hai il permesso di modificare.'}};
@@ -701,7 +706,7 @@ $('sh-go').onclick=async()=>{
   people:pl.map(p=>({i:p.id,n:p.name,r:p.role,c:p.color})),
   events:list.map(e=>{const o={t:e.title,d:e.date,c:e.cat};
    if(e.end)o.e=e.end;if(e.time)o.h=e.time;if(e.notes)o.n=e.notes;
-   if(e.rec){o.r=1;if(e.until)o.u=e.until}
+   if(e.rec){o.r=1;if(e.until)o.u=e.until;if(FREQ(e)!=='w')o.f=FREQ(e)}
    if(Array.isArray(e.who))o.w=e.who;if(e.resp)o.s=e.resp;if(e.priv)o.p=1;if(e.done)o.x=1;return o})};
  try{
   const url=location.href.split('#')[0]+'#copia='+await packData(payload);
@@ -726,7 +731,7 @@ function sanitizeIncoming(d){
   if(!e||typeof e.t!=='string'||!okDate(e.d))return null;
   const end=okDate(e.e)&&e.e>e.d?e.e:'';
   return {k,title:str(e.t,200).trim(),date:e.d,end,time:/^\d{2}:\d{2}$/.test(e.h||'')?e.h:'',cat:CAT_ALL.includes(e.c)?e.c:CATS.Altro,notes:str(e.n,1000),
-   rec:!!e.r,until:okDate(e.u)?e.u:'',who:Array.isArray(e.w)?e.w.filter(x=>typeof x==='string').slice(0,30):null,resp:str(e.s,64),priv:!!e.p,done:!!e.x};
+   rec:!!e.r,freq:e.f==='d'||e.f==='wd'?e.f:'w',until:okDate(e.u)?e.u:'',who:Array.isArray(e.w)?e.w.filter(x=>typeof x==='string').slice(0,30):null,resp:str(e.s,64),priv:!!e.p,done:!!e.x};
  }).filter(r=>r&&r.title);
  return {at:str(d.at,40),from:str(d.from,60).trim(),people:pm,rows};
 }
@@ -771,7 +776,7 @@ $('imc').onclick=async e=>{
   }
   let ok=0;
   for(const r of sel){
-   const o={title:r.title,date:r.date,end:r.end,rec:r.rec,until:r.until,time:r.time,cat:r.cat,notes:r.notes,done:r.done};
+   const o={title:r.title,date:r.date,end:r.end,rec:r.rec,freq:r.freq,until:r.until,time:r.time,cat:r.cat,notes:r.notes,done:r.done};
    if(r.who){const w=r.who.map(i=>map[i]).filter(Boolean);if(w.length)o.who=w}
    if(r.resp&&map[r.resp])o.resp=map[r.resp];
    if(r.priv)o.priv=true;
