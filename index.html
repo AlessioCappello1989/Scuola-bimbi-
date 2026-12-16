@@ -274,6 +274,7 @@ function render(){
  if(typeof renderBk==='function')renderBk();const t=tod();
  const all=events.map(e=>({...e,d:eff(e)}));
  const isPast=e=>e.done||((e.end&&!e.rec)?e.end:e.d)<t;
+ const occDone=e=>!!(e.rec&&!e.done&&Array.isArray(e.skip)&&e.skip.includes(e.d));
  const match=e=>(fPerson==='all'||parts(e).has(fPerson))&&(fCat==='all'||catName(e.cat)===fCat);
  const up=all.filter(e=>!isPast(e)),past=all.filter(e=>isPast(e)&&match(e));
  const sort=(a,b)=>(a.d+(a.time||'')).localeCompare(b.d+(b.time||''));up.sort(sort);past.sort((a,b)=>sort(b,a));
@@ -295,12 +296,12 @@ function render(){
    if(!e.resp&&adults().length&&ids.some(isKid)&&['Sport','Salute','Gita'].includes(cn))warns+=`<div class="warn">Nessuno accompagna${viewer?` <button type="button" data-take="${e.id}">Ci penso io</button>`:''}</div>`;
   }
   const left=e.time?`<b>${esc(e.time)}</b>`:`<b>🗓</b>tutto il giorno`;
-  return `<div class="card ev ${isPast(e)?'done':''}">${selMode?`<input type="checkbox" class="sc" data-s="${e.id}" ${selIds.has(e.id)?'checked':''} aria-label="Seleziona">`:''}<div class="hr">${left}</div>
+  return `<div class="card ev ${isPast(e)||occDone(e)?'done':''}">${selMode?`<input type="checkbox" class="sc" data-s="${e.id}" ${selIds.has(e.id)?'checked':''} aria-label="Seleziona">`:''}<div class="hr">${left}</div>
   <div class="body"><div class="t">${hide?'Impegnato':esc(e.title)}</div>
-  <div class="m"><span class="tag ${cn==='Lavoro'?'lav':''}">${esc(ic)} ${esc(cn)}</span>${lock} ${lab&&!e.done?'<span class="soon">'+lab+'</span>':''}</div>
+  <div class="m"><span class="tag ${cn==='Lavoro'?'lav':''}">${esc(ic)} ${esc(cn)}</span>${lock} ${lab&&!e.done&&!occDone(e)?'<span class="soon">'+lab+'</span>':''}</div>
   ${rng}${rl?'<div class="m">'+rl+'</div>':''}${hide||!e.notes?'':'<div class="m">'+esc(e.notes)+'</div>'}
   ${ids.length||resp?`<div class="who">${avs(ids)}${resp}</div>`:''}${warns}
-  <div class="act"><button data-a="done" data-i="${e.id}">${e.done?'↩︎ Riapri':(e.rec?'✓ Termina':'✓ Fatto')}</button><button data-a="cal" data-i="${e.id}"${hide?' disabled':''}>🔔 Calendario</button><button data-a="edit" data-i="${e.id}"${hide?' disabled':''} aria-label="Modifica">✏️</button><button data-a="del" data-i="${e.id}" aria-label="Elimina">🗑</button></div></div></div>`;
+  <div class="act">${e.rec&&!e.done?`<button data-a="occ" data-i="${e.id}">${occDone(e)?'↩︎ Riapri':(e.d===t?'✓ Fatto oggi':'✓ Fatto')}</button>`:''}<button data-a="done" data-i="${e.id}">${e.done?'↩︎ Riapri':(e.rec?'⏹ Termina serie':'✓ Fatto')}</button><button data-a="cal" data-i="${e.id}"${hide?' disabled':''}>🔔 Calendario</button><button data-a="edit" data-i="${e.id}"${hide?' disabled':''} aria-label="Modifica">✏️</button><button data-a="del" data-i="${e.id}" aria-label="Elimina">🗑</button></div></div></div>`;
  };
  let out='';
  const shown=up.filter(match);
@@ -335,7 +336,8 @@ $('list').onclick=async e=>{const b=e.target.closest('button');if(!b||!col)retur
  try{
  if(b.dataset.take){await col.doc(b.dataset.take).update({resp:viewer});return}
  const ev=events.find(x=>x.id===b.dataset.i);if(!ev)return;
- if(b.dataset.a==='done')await col.doc(ev.id).update({done:!ev.done});
+ if(b.dataset.a==='occ'){const d=eff(ev),a=Array.isArray(ev.skip)?ev.skip:[];await col.doc(ev.id).update({skip:(a.includes(d)?a.filter(x=>x!==d):[...a,d]).sort().slice(-60)})}
+ else if(b.dataset.a==='done')await col.doc(ev.id).update({done:!ev.done});
  else if(b.dataset.a==='del'){if(b.dataset.c){await col.doc(ev.id).delete()}else{b.dataset.c='1';b.textContent='Conferma?';setTimeout(()=>{b.dataset.c='';b.textContent='🗑'},3000)}}
  else if(b.dataset.a==='edit'){editId=ev.id;openForm(true);$('nb').textContent='− Modifica evento';
   $('ti').value=ev.title;$('da').value=ev.date;$('en').value=ev.end||'';$('rc').checked=!!ev.rec;$('rf').value=FREQ(ev);$('un').value=ev.until||'';$('rc').onchange();$('or').value=ev.time||'';$('no').value=ev.notes||'';
